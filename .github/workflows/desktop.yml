@@ -1,0 +1,86 @@
+name: Gerar app de computador
+on:
+  workflow_dispatch:
+  push:
+    paths: ['www/**', 'icon-B-1024.png', '.github/workflows/desktop.yml']
+concurrency:
+  group: build-desktop
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, nome: windows, flag: '--win', arquivos: 'desktop/dist/*.exe'}
+          - {os: macos-latest, nome: mac, flag: '--mac --x64 --arm64', arquivos: 'desktop/dist/*.dmg'}
+          - {os: ubuntu-latest, nome: linux, flag: '--linux', arquivos: 'desktop/dist/*.AppImage'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - name: Montar o projeto de computador
+        run: |
+          mkdir -p desktop/build
+          cp -r www desktop/www
+          cp icon-B-1024.png desktop/build/icon.png
+          cat > desktop/package.json <<'JSON'
+          {
+            "name": "editor-video-ia",
+            "productName": "Editor Video IA",
+            "version": "1.0.0",
+            "description": "Editor de video com IA",
+            "author": "Editor IA <editor@example.com>",
+            "main": "main.js",
+            "private": true,
+            "devDependencies": {"electron": "^33.0.0", "electron-builder": "^25.0.0"},
+            "build": {
+              "appId": "com.meuapp.editorvideoia.desktop",
+              "productName": "Editor Video IA",
+              "files": ["main.js", "www/**", "build/icon.png"],
+              "directories": {"buildResources": "build", "output": "dist"},
+              "win": {"target": ["nsis", "portable"]},
+              "mac": {"target": "dmg", "category": "public.app-category.video"},
+              "linux": {"target": "AppImage", "category": "AudioVideo"}
+            }
+          }
+          JSON
+          cat > desktop/main.js <<'JS'
+          const {app, BrowserWindow, Menu, shell} = require('electron');
+          const path = require('path');
+          app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+          function criarJanela() {
+            const w = new BrowserWindow({
+              width: 1280, height: 820, minWidth: 420, minHeight: 600,
+              backgroundColor: '#0d0d12', autoHideMenuBar: true,
+              icon: path.join(__dirname, 'build', 'icon.png'),
+              webPreferences: {contextIsolation: true, sandbox: true}
+            });
+            Menu.setApplicationMenu(null);
+            w.loadFile(path.join(__dirname, 'www', 'index.html'));
+            w.webContents.setWindowOpenHandler(({url}) => { shell.openExternal(url); return {action: 'deny'}; });
+          }
+          app.whenReady().then(() => {
+            criarJanela();
+            app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) criarJanela(); });
+          });
+          app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+          JS
+      - name: Instalar dependências
+        working-directory: desktop
+        run: npm install
+      - name: Compilar o app
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder ${{ matrix.flag }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.nome }}
+          path: ${{ matrix.arquivos }}
+          if-no-files-found: error
