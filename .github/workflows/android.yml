@@ -1,0 +1,44 @@
+name: Gerar APK
+on: [workflow_dispatch, push]
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 21}
+      - run: npm install
+      - run: npx cap add android
+      - name: Icone do app
+        continue-on-error: true
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import os
+          pairs=[('icon-B-1024.png','icon-B-foreground.png'),('icon-A-1024.png','icon-A-foreground.png')]
+          full,fore=next(p for p in pairs if os.path.exists(p[0]) and os.path.exists(p[1]))
+          im=Image.open(full).convert('RGBA'); fg=Image.open(fore).convert('RGBA')
+          R='android/app/src/main/res/'
+          for d,s in {'mdpi':48,'hdpi':72,'xhdpi':96,'xxhdpi':144,'xxxhdpi':192}.items():
+              p=R+'mipmap-'+d+'/'
+              for n in ('ic_launcher.png','ic_launcher_round.png'):
+                  im.resize((s,s),Image.LANCZOS).save(p+n)
+              fg.resize((int(s*2.25),int(s*2.25)),Image.LANCZOS).save(p+'ic_launcher_foreground.png')
+          open(R+'values/ic_launcher_background.xml','w').write('<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#1A0F33</color></resources>')
+          PY
+      - run: npx cap sync android
+      - name: Compilar APK (tenta de novo se o servidor de downloads recusar)
+        run: |
+          cd android && chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon || (sleep 45 && ./gradlew assembleDebug --no-daemon) || (sleep 90 && ./gradlew assembleDebug --no-daemon)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor-video-ia-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
